@@ -512,7 +512,7 @@ body.is-mobile .nav-files-container.folder-drawer-empty::before {
 
 /* On a phone, Obsidian pads whatever comes last in the pane by 96px
    (.nav-header ~ div:last-child), so a list can scroll clear of the floating
-   bottom bar. The spaces control sits on top there, so the scroller is last:
+   bottom bar. With no dots on a phone, the scroller is last:
    it gives the padding back, and each list takes it inside instead, so rows
    scroll under the native bar rather than stopping short of it. Obsidian's
    selector counts 7 classes and an element; these repeat a class to reach 8. */
@@ -622,8 +622,7 @@ body.is-mobile .nav-files-container.folder-drawer-empty::before {
    Obsidian 1.16 draws the phone's buttons, menus and bottom bar natively,
    over the pane. Three things follow:
 
-   - The spaces are a segmented control at the top, not dots at the foot,
-     where the native bar covered them.
+   - No space dots: the native bar covered them, and a swipe switches.
    - There is no root dock (main.js): the root's notes head Today's list as
      the inbox, drawn as one inset card so they read apart from Today's own
      sections below.
@@ -634,10 +633,6 @@ body.is-mobile .nav-files-container.folder-drawer-empty::before {
 
 body.is-phone .folder-drawer-aligned .nav-files-container {
   translate: var(--folder-drawer-shift, 0px) 0;
-}
-
-body.is-phone .folder-drawer-aligned .folder-drawer-meter {
-  padding-inline-start: var(--folder-drawer-text-left);
 }
 
 /* The inbox card: a fill behind the rows, not on them, so the band above
@@ -679,57 +674,4 @@ body.is-phone .folder-drawer-aligned .folder-drawer-meter {
 /* Air under the card, so Today's first heading reads as a new group. */
 .folder-drawer-inbox-last {
   margin-bottom: 6px;
-}
-
-/* The segmented control: a track, a raised thumb under the space showing,
-   and one label per space. The thumb follows the swipe's midpoint. */
-.folder-drawer-spaces.mod-segmented {
-  position: relative;
-  flex: none;
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 1fr;
-  gap: 0;
-  margin: var(--size-4-2) var(--size-4-4) var(--size-4-1) var(--folder-drawer-text-left, var(--size-4-4));
-  padding: 2px;
-  border-radius: 9px;
-  background-color: var(--background-modifier-hover);
-}
-
-.folder-drawer-spaces-thumb {
-  position: absolute;
-  top: 2px;
-  bottom: 2px;
-  left: 2px;
-  width: calc((100% - 4px) / 2);
-  border-radius: 7px;
-  background-color: var(--background-primary);
-  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.12), 0 3px 1px rgba(0, 0, 0, 0.04);
-  transition: transform 260ms cubic-bezier(0.2, 0, 0, 1);
-}
-
-.theme-dark .folder-drawer-spaces-thumb {
-  background-color: var(--background-modifier-border-hover);
-}
-
-.folder-drawer-spaces[data-active="1"] .folder-drawer-spaces-thumb {
-  transform: translateX(100%);
-}
-
-.folder-drawer-spaces.mod-segmented .folder-drawer-spaces-dot.folder-drawer-spaces-dot {
-  position: relative;
-  width: auto;
-  height: 30px;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--text-muted);
-  transition: color 160ms ease;
-}
-
-.folder-drawer-spaces.mod-segmented .folder-drawer-spaces-dot.is-active {
-  color: var(--text-normal);
-}
-
-.folder-drawer-spaces.mod-segmented .folder-drawer-spaces-dot::after {
-  content: none;
 }

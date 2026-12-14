@@ -1162,9 +1162,7 @@ module.exports = class FolderDrawerPlugin extends Plugin {
   }
 
   lightDots(view, active) {
-    const dots = this.spaceDots.get(view);
-    if (dots) dots.dataset.active = String(active);
-    dots?.querySelectorAll("." + SPACES_CLASS + "-dot").forEach((el, i) => el.toggleClass("is-active", i === active));
+    this.spaceDots.get(view)?.querySelectorAll("." + SPACES_CLASS + "-dot").forEach((el, i) => el.toggleClass("is-active", i === active));
   }
 
   /* One dot per space at the very bottom of the pane; the filled one is
@@ -1173,37 +1171,28 @@ module.exports = class FolderDrawerPlugin extends Plugin {
     if (!this._loaded) return;
     const spaces = this.spaces();
     let dots = this.spaceDots.get(view);
-    if (spaces.length < 2 || !this.stages.has(view)) {
+    /* On a phone the swipe is the only switch: the native bottom bar covers
+       the pane's foot, and a control at the top cost a line of notes. */
+    if (spaces.length < 2 || !this.stages.has(view) || this.phone()) {
       dots?.remove();
       this.spaceDots.delete(view);
       return;
     }
-    /* On a phone the native bottom bar floats over the pane's foot, so the
-       spaces become a segmented control at the top, under the vault name.
-       Elsewhere they are dots at the very bottom. */
-    const phone = this.phone();
-    const wrap = this.stages.get(view).wrap;
-    const parent = phone ? wrap.parentElement : view.containerEl;
-    const next = phone ? wrap : null;
-    if (!dots || dots.parentElement !== parent || dots.nextElementSibling !== next) {
-      if (!dots) {
-        dots = createDiv({ cls: SPACES_CLASS });
-        this.spaceDots.set(view, dots);
-      }
-      parent.insertBefore(dots, next);
+    if (!dots || dots.parentElement !== view.containerEl) {
+      dots?.remove();
+      dots = view.containerEl.createDiv({ cls: SPACES_CLASS });
+      this.spaceDots.set(view, dots);
+    } else if (dots !== view.containerEl.lastElementChild) {
+      view.containerEl.appendChild(dots);
     }
-    const key = [phone, this.space, ...spaces.map((s) => s.name)].join("\n");
+    const key = [this.space, ...spaces.map((s) => s.name)].join("\n");
     if (dots.dataset.key === key) return;
     dots.dataset.key = key;
     dots.empty();
-    dots.toggleClass("mod-segmented", phone);
-    dots.dataset.active = String(this.space);
-    if (phone) dots.createDiv({ cls: SPACES_CLASS + "-thumb" });
     spaces.forEach((space, i) => {
       const dot = dots.createEl("button", {
         cls: SPACES_CLASS + "-dot" + (i === this.space ? " is-active" : ""),
-        text: phone ? space.name : undefined,
-        attr: { "aria-label": phone ? null : space.name, "data-tooltip-position": "top" },
+        attr: { "aria-label": space.name, "data-tooltip-position": "top" },
       });
       dot.addEventListener("click", (evt) => {
         evt.preventDefault();
@@ -1243,6 +1232,7 @@ module.exports = class FolderDrawerPlugin extends Plugin {
   }
 
   align(view) {
+    if (this.laterViews.has(view)) return this.alignMeter(view);
     const doc = view.containerEl.doc || document;
     const name = doc.querySelector(".workspace-drawer-header-name-text") || doc.querySelector(".workspace-drawer-header-name");
     const list = view.navFileContainerEl;
@@ -1257,7 +1247,16 @@ module.exports = class FolderDrawerPlugin extends Plugin {
     this.shifts.set(view, shift);
     view.containerEl.addClass(ALIGNED_CLASS);
     view.containerEl.style.setProperty("--folder-drawer-shift", shift + "px");
-    view.containerEl.style.setProperty("--folder-drawer-text-left", Math.round(nameLeft - (list.getBoundingClientRect().left - applied)) + "px");
+  }
+
+  /* Later's meter starts where Later's note titles start, read from a drawn
+     title, so it follows whatever moved the rows. */
+  alignMeter(later) {
+    const meter = this.meters.get(later);
+    const text = later.navFileContainerEl?.querySelector(".tree-item-self .tree-item-inner");
+    if (!meter?.offsetParent || !text?.offsetParent) return;
+    const left = Math.round(text.getBoundingClientRect().left - meter.getBoundingClientRect().left);
+    if (left > 0 && left !== parseInt(meter.style.paddingInlineStart)) meter.style.paddingInlineStart = left + "px";
   }
 
   /* --- the root dock -------------------------------------------------------- */
