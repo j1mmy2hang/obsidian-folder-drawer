@@ -7,15 +7,15 @@
  *
  *   TODO      — source notes whose `descriptive` list holds "todo"; the
  *               heading opens todo.md.md
- *   RECURRING — every note in the vault whose `descriptive` list holds both
- *               "todo" and "recurring" and not "done". They have no do date
- *               and are never filed by one; Move To Note keeps them in today/
  *   INBOX     — source notes to read (clippings, AI-written notes, research
  *               overviews), by a value in their `descriptive` list
  *   MIND      — the rest of the source folder (the vault root, or the one
  *               named in settings): notes to think through
  *   PROJECTS  — every note tagged #project/in-progress, wherever it lives in
  *               the vault
+ *   RECURRING — every note in the vault whose `descriptive` list holds both
+ *               "todo" and "recurring" and not "done". They have no do date
+ *               and are never filed by one; Move To Note keeps them in today/
  *   ROOT      — the notes at the vault root, when the source folder is
  *               another one: what just landed, not yet moved anywhere. Not in
  *               the list: a dock pinned under it, at the bottom of the pane
@@ -74,7 +74,7 @@ const ROOT_EXTRAS = new Set(["canvas", "pdf"]);
    Canvas board, a view of the inbox rather than an item in it. */
 const ROOT_EXCLUDED = new Set(["desktop.canvas"]);
 
-const { Plugin, PluginSettingTab, Setting, TFile, TFolder, Keymap, Menu, moment, normalizePath, getAllTags, debounce, setIcon } = require("obsidian");
+const { Plugin, PluginSettingTab, Setting, TFile, TFolder, Keymap, Menu, Platform, moment, normalizePath, getAllTags, debounce, setIcon } = require("obsidian");
 
 const ACTIVE_CLASS = "folder-drawer-active";
 const HEADING_CLASS = "folder-drawer-heading";
@@ -100,6 +100,13 @@ const SPACES_WRAP_CLASS = "folder-drawer-spaces-wrap";
 const LATER_CLASS = "folder-drawer-later";
 /* The bar atop Later: how full it is, against this many notes. */
 const METER_CLASS = "folder-drawer-meter";
+/* On a phone the root's notes are rows of Today's list: each carries this,
+   and the first and last of them the edge classes, so they read as one card. */
+const INBOX_ROW_CLASS = "folder-drawer-inbox-row";
+const INBOX_FIRST_CLASS = "folder-drawer-inbox-first";
+const INBOX_LAST_CLASS = "folder-drawer-inbox-last";
+/* A pane whose lists are moved onto the vault name's left edge. */
+const ALIGNED_CLASS = "folder-drawer-aligned";
 const LATER_CAPACITY = 20;
 /* How far a finger moves before the swipe is read as sideways or not. */
 const SWIPE_SLOP_PX = 10;
@@ -193,6 +200,11 @@ module.exports = class FolderDrawerPlugin extends Plugin {
     /* The explorers that list Later; every other one lists Today. */
     this.laterViews = new WeakSet();
     this.spaceDots = new WeakMap();
+    /* Later view → its meter; pane view → its marked inbox rows, and the
+       shift that lines its lists up with the vault name. */
+    this.meters = new WeakMap();
+    this.inboxRows = new WeakMap();
+    this.shifts = new WeakMap();
 
     document.body.classList.add(ACTIVE_CLASS);
     this.addSettingTab(new FolderDrawerSettingTab(this.app, this));
@@ -275,23 +287,42 @@ module.exports = class FolderDrawerPlugin extends Plugin {
     this.rescanLater?.cancel();
     document.body.classList.remove(ACTIVE_CLASS);
     this.clearFold();
-    document.querySelectorAll("." + HEADING_CLASS).forEach((el) => el.remove());
-    document.querySelectorAll("." + DOCK_CLASS).forEach((el) => el.remove());
-    document.querySelectorAll("." + SPACES_CLASS).forEach((el) => el.remove());
-    document.querySelectorAll("." + GHOSTS_CLASS).forEach((el) => el.remove());
-    document.querySelectorAll("." + EMPTY_CLASS).forEach((el) => el.removeClass(EMPTY_CLASS));
-    document.querySelectorAll("." + SEAM_CLASS).forEach((el) => el.classList.remove(SEAM_CLASS, TOP_SEAM_CLASS, FOLDED_CLASS));
+    for (const cls of [HEADING_CLASS, DOCK_CLASS, SPACES_CLASS, GHOSTS_CLASS, METER_CLASS]) this.queryAll("." + cls).forEach((el) => el.remove());
+    this.queryAll("." + EMPTY_CLASS).forEach((el) => el.removeClass(EMPTY_CLASS));
+    this.queryAll("." + SEAM_CLASS).forEach((el) => el.classList.remove(SEAM_CLASS, TOP_SEAM_CLASS, FOLDED_CLASS));
+    this.queryAll("." + INBOX_ROW_CLASS).forEach((el) => el.classList.remove(INBOX_ROW_CLASS, INBOX_FIRST_CLASS, INBOX_LAST_CLASS));
+    this.queryAll("." + ALIGNED_CLASS).forEach((el) => el.classList.remove(ALIGNED_CLASS));
     for (const view of [...this.stages.keys()]) this.unmountSpaces(view);
     this.space = 0;
     this.restore();
     this.resort();
   }
 
+  /* Every document the explorer may be drawn in. On a phone with the native
+     interface (1.16) the sidebar is its own document, so a query of the
+     main document alone misses it. */
+  queryAll(selector) {
+    const docs = new Set([document]);
+    for (const view of this.explorerViews()) if (view.containerEl?.doc) docs.add(view.containerEl.doc);
+    return [...docs].flatMap((doc) => [...doc.querySelectorAll(selector)]);
+  }
+
+  /* The one place that asks whether this is a phone. */
+  phone() {
+    return Platform.isPhone;
+  }
+
+  /* On a phone the inbox is no dock: the root's notes head Today's own list,
+     where the native bottom bar cannot cover them. */
+  inboxInList() {
+    return this.phone() && !this.spaceFolders()[0].isRoot();
+  }
+
   async saveSettings() {
     await this.saveData(this.settings);
     this.headings = new WeakMap();
-    document.querySelectorAll("." + HEADING_CLASS).forEach((el) => el.remove());
-    document.querySelectorAll("." + DOCK_CLASS).forEach((el) => el.remove());
+    this.queryAll("." + HEADING_CLASS).forEach((el) => el.remove());
+    this.queryAll("." + DOCK_CLASS).forEach((el) => el.remove());
     this.rescan(true);
     this.refresh();
   }
@@ -311,7 +342,7 @@ module.exports = class FolderDrawerPlugin extends Plugin {
   async toggleSection(section) {
     if (this.folding) return;
     /* The dock is outside the virtualised list: nothing to slide past. */
-    if (section === "root") return this.toggleDock();
+    if (section === "root" && !this.inboxInList()) return this.toggleDock();
     this.folding = true;
     const closing = !this.isCollapsed(section);
     const motion = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -585,7 +616,7 @@ module.exports = class FolderDrawerPlugin extends Plugin {
   clearFold() {
     for (const a of this.foldAnimations || []) a.cancel();
     this.foldAnimations = [];
-    document.querySelectorAll("." + FOLDING_CLASS).forEach((el) => el.classList.remove(FOLDING_CLASS, "is-staged"));
+    this.queryAll("." + FOLDING_CLASS).forEach((el) => el.classList.remove(FOLDING_CLASS, "is-staged"));
   }
 
   /* --- which notes are projects ---------------------------------------- */
@@ -898,6 +929,8 @@ module.exports = class FolderDrawerPlugin extends Plugin {
           .map((file) => this.fileItems[file.path])
           .filter(Boolean);
       const borrowed = borrow(projects);
+      /* On a phone the root's own notes come first, as the inbox card. */
+      const rootItems = !space && plugin.inboxInList() ? plugin.rootNotes(this).map((file) => this.fileItems[file.path]).filter(Boolean) : [];
       /* Recurring todos are part of every day: they belong to Today too. */
       const repeats = borrow(recurring);
       /* Skip rows a file-hider has switched off: they take no space, so a
@@ -905,13 +938,14 @@ module.exports = class FolderDrawerPlugin extends Plugin {
       const first = (list) => list.find((item) => item.el && item.el.style.display !== "none");
       /* Key order is list order: the first key's seam is the top one. */
       const firsts = {
+        root: first(rootItems),
         todo: first(todoItems),
-        recurring: first(repeats),
         inbox: first(inboxItems),
         mind: first(mind),
         projects: first(borrowed),
+        recurring: first(repeats),
       };
-      plugin.sections.set(this, { todo: todoItems, recurring: repeats, mind, inbox: inboxItems, projects: borrowed });
+      plugin.sections.set(this, { root: rootItems, todo: todoItems, recurring: repeats, mind, inbox: inboxItems, projects: borrowed });
       /* Every change at the root re-sorts the root, so the dock is redrawn
          here; it skips the work when nothing it shows has changed. */
       if (!space) plugin.renderDock(this);
@@ -921,10 +955,12 @@ module.exports = class FolderDrawerPlugin extends Plugin {
          virtualiser never builds or measures the rest. */
       const shown = (section, list) =>
         plugin.isCollapsed(section) ? (firsts[section] ? [firsts[section]] : []) : list;
-      const list = shown("todo", todoItems).concat(shown("recurring", repeats), shown("inbox", inboxItems), shown("mind", mind), shown("projects", borrowed));
+      const list = shown("root", rootItems).concat(shown("todo", todoItems), shown("inbox", inboxItems), shown("mind", mind), shown("projects", borrowed), shown("recurring", repeats));
       /* What the list holds, drawn or not, so a glide can tell a row that
          left from one only scrolled out of the drawn window. */
       plugin.listed.set(this, new Set(list.map((item) => item.el).filter(Boolean)));
+      if (!space) plugin.markInbox(this, plugin.isCollapsed("root") ? [] : rootItems);
+      plugin.alignSoon(this);
       /* Today with nothing left says so. A pseudo-element on the list, since
          the virtualiser removes any element of the list it did not make. */
       if (!space) {
@@ -1029,7 +1065,7 @@ module.exports = class FolderDrawerPlugin extends Plugin {
        Built at no size, as on a phone, where the pane sits in a drawer that
        starts closed, its first sort lists nothing. So it re-sorts whenever
        its size changes, which also redraws the rows that now fit. */
-    stage.resizer = new ResizeObserver(() => {
+    stage.resizer = new (later.navFileContainerEl.win || window).ResizeObserver(() => {
       if (later.navFileContainerEl.clientHeight) later.requestSort();
     });
     stage.resizer.observe(later.navFileContainerEl);
@@ -1054,11 +1090,15 @@ module.exports = class FolderDrawerPlugin extends Plugin {
     const list = later.navFileContainerEl;
     const folder = this.folderAt(this.settings.laterFolder);
     if (!list?.parentElement || !folder) return;
-    let meter = later.containerEl.querySelector(":scope > ." + METER_CLASS);
+    /* Kept by view, not found by query: 1.16 on a phone wraps the list,
+       so a lookup among the pane's own children missed the meter and every
+       sort added another, until they filled the pane. */
+    let meter = this.meters.get(later);
     if (!meter) {
       meter = createDiv({ cls: METER_CLASS });
       meter.createDiv({ cls: METER_CLASS + "-text" });
       meter.createDiv({ cls: METER_CLASS + "-bar" }).createDiv({ cls: METER_CLASS + "-fill" });
+      this.meters.set(later, meter);
     }
     if (meter.nextElementSibling !== list) list.before(meter);
     let count = 0;
@@ -1079,6 +1119,8 @@ module.exports = class FolderDrawerPlugin extends Plugin {
     this.stages.delete(view);
     const { wrap, later, resizer } = stage;
     resizer?.disconnect();
+    this.meters.get(later)?.remove();
+    this.meters.delete(later);
     this.laterViews.delete(later);
     this.removeChild(later);
     later.containerEl.remove();
@@ -1120,7 +1162,9 @@ module.exports = class FolderDrawerPlugin extends Plugin {
   }
 
   lightDots(view, active) {
-    this.spaceDots.get(view)?.querySelectorAll("." + SPACES_CLASS + "-dot").forEach((el, i) => el.toggleClass("is-active", i === active));
+    const dots = this.spaceDots.get(view);
+    if (dots) dots.dataset.active = String(active);
+    dots?.querySelectorAll("." + SPACES_CLASS + "-dot").forEach((el, i) => el.toggleClass("is-active", i === active));
   }
 
   /* One dot per space at the very bottom of the pane; the filled one is
@@ -1134,27 +1178,86 @@ module.exports = class FolderDrawerPlugin extends Plugin {
       this.spaceDots.delete(view);
       return;
     }
-    if (!dots || dots.parentElement !== view.containerEl) {
-      dots?.remove();
-      dots = view.containerEl.createDiv({ cls: SPACES_CLASS });
-      this.spaceDots.set(view, dots);
-    } else if (dots !== view.containerEl.lastElementChild) {
-      view.containerEl.appendChild(dots);
+    /* On a phone the native bottom bar floats over the pane's foot, so the
+       spaces become a segmented control at the top, under the vault name.
+       Elsewhere they are dots at the very bottom. */
+    const phone = this.phone();
+    const wrap = this.stages.get(view).wrap;
+    const parent = phone ? wrap.parentElement : view.containerEl;
+    const next = phone ? wrap : null;
+    if (!dots || dots.parentElement !== parent || dots.nextElementSibling !== next) {
+      if (!dots) {
+        dots = createDiv({ cls: SPACES_CLASS });
+        this.spaceDots.set(view, dots);
+      }
+      parent.insertBefore(dots, next);
     }
-    const key = [this.space, ...spaces.map((s) => s.name)].join("\n");
+    const key = [phone, this.space, ...spaces.map((s) => s.name)].join("\n");
     if (dots.dataset.key === key) return;
     dots.dataset.key = key;
     dots.empty();
+    dots.toggleClass("mod-segmented", phone);
+    dots.dataset.active = String(this.space);
+    if (phone) dots.createDiv({ cls: SPACES_CLASS + "-thumb" });
     spaces.forEach((space, i) => {
       const dot = dots.createEl("button", {
         cls: SPACES_CLASS + "-dot" + (i === this.space ? " is-active" : ""),
-        attr: { "aria-label": space.name, "data-tooltip-position": "top" },
+        text: phone ? space.name : undefined,
+        attr: { "aria-label": phone ? null : space.name, "data-tooltip-position": "top" },
       });
       dot.addEventListener("click", (evt) => {
         evt.preventDefault();
         this.switchSpace(i);
       });
     });
+  }
+
+  /* The inbox rows on a phone: marked so they draw as one card, the first
+     and last with its rounded ends. Rows that left the inbox lose the marks. */
+  markInbox(view, items) {
+    const els = items.map((item) => item.el).filter((el) => el && el.style.display !== "none");
+    const now = new Set(els);
+    for (const el of this.inboxRows.get(view) || []) {
+      if (!now.has(el)) el.classList.remove(INBOX_ROW_CLASS, INBOX_FIRST_CLASS, INBOX_LAST_CLASS);
+    }
+    els.forEach((el, i) => {
+      el.classList.add(INBOX_ROW_CLASS);
+      el.classList.toggle(INBOX_FIRST_CLASS, i === 0);
+      el.classList.toggle(INBOX_LAST_CLASS, i === els.length - 1);
+    });
+    this.inboxRows.set(view, now);
+  }
+
+  /* On a phone the vault name heads the drawer, and the lists line up under
+     it. Its place is read, not assumed: the header belongs to Obsidian and
+     moves between versions. The shift is a translate on the lists, which
+     the virtualiser never measures. Without a header to read, nothing moves. */
+  alignSoon(view) {
+    if (!this.phone() || this.aligning?.has(view)) return;
+    this.aligning = this.aligning || new Set();
+    this.aligning.add(view);
+    (view.containerEl.win || window).requestAnimationFrame(() => {
+      this.aligning.delete(view);
+      if (this._loaded) this.align(view);
+    });
+  }
+
+  align(view) {
+    const doc = view.containerEl.doc || document;
+    const name = doc.querySelector(".workspace-drawer-header-name-text") || doc.querySelector(".workspace-drawer-header-name");
+    const list = view.navFileContainerEl;
+    const text = list?.querySelector(".tree-item-self .tree-item-inner");
+    if (!name?.offsetParent || !text?.offsetParent) return;
+    const applied = this.shifts.get(view) || 0;
+    const nameLeft = name.getBoundingClientRect().left;
+    const shift = Math.round(nameLeft - (text.getBoundingClientRect().left - applied));
+    /* Further than a gutter means the two are not side by side (a drawer
+       mid-slide, a tablet layout): leave it. */
+    if (Math.abs(shift) > 32 || shift === applied) return;
+    this.shifts.set(view, shift);
+    view.containerEl.addClass(ALIGNED_CLASS);
+    view.containerEl.style.setProperty("--folder-drawer-shift", shift + "px");
+    view.containerEl.style.setProperty("--folder-drawer-text-left", Math.round(nameLeft - (list.getBoundingClientRect().left - applied)) + "px");
   }
 
   /* --- the root dock -------------------------------------------------------- */
@@ -1180,7 +1283,7 @@ module.exports = class FolderDrawerPlugin extends Plugin {
   renderDock(view) {
     if (!this._loaded) return;
     this.renderSpaces(view);
-    const files = this.rootNotes(view);
+    const files = this.inboxInList() ? [] : this.rootNotes(view);
     let dock = this.docks.get(view);
     /* The first drawing of a pane is not a change, so it does not move. */
     const seen = this.dockSeen.has(view);
@@ -1282,7 +1385,7 @@ module.exports = class FolderDrawerPlugin extends Plugin {
 
   syncDockActive() {
     const path = this.app.workspace.getActiveFile()?.path;
-    document.querySelectorAll("." + DOCK_CLASS + " .nav-file-title").forEach((el) => {
+    this.queryAll("." + DOCK_CLASS + " .nav-file-title").forEach((el) => {
       el.toggleClass("is-active", el.dataset.path === path);
     });
   }
@@ -1343,7 +1446,7 @@ module.exports = class FolderDrawerPlugin extends Plugin {
   }
 
   syncHeadings() {
-    document.querySelectorAll("." + HEADING_CLASS).forEach((el) => this.syncHeading(el));
+    this.queryAll("." + HEADING_CLASS).forEach((el) => this.syncHeading(el));
   }
 
   /* Opens like a row: in place, or in a new tab with Cmd/Ctrl or the middle

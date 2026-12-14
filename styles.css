@@ -510,20 +510,20 @@ body.is-mobile .nav-files-container.folder-drawer-empty::before {
   padding: 0 0 18px;
 }
 
-/* On a phone, Obsidian pads whatever comes last in the pane by 96px, so the
-   list can scroll clear of the floating tab switcher at the bottom
-   (.nav-header ~ div:last-child). With spaces on, the dots are last: they
-   take just enough of that to sit above the switcher, and both lists get
-   back the spacing the rule gave them. Its selector counts 7 classes and an
-   element (:last-child counts as a class), so these repeat a class to reach 8. */
-.is-mobile.is-floating-nav.is-phone .workspace-drawer .workspace-leaf-content > .folder-drawer-spaces.folder-drawer-spaces.folder-drawer-spaces {
+/* On a phone, Obsidian pads whatever comes last in the pane by 96px
+   (.nav-header ~ div:last-child), so a list can scroll clear of the floating
+   bottom bar. The spaces control sits on top there, so the scroller is last:
+   it gives the padding back, and each list takes it inside instead, so rows
+   scroll under the native bar rather than stopping short of it. Obsidian's
+   selector counts 7 classes and an element; these repeat a class to reach 8. */
+.is-mobile.is-floating-nav.is-phone .workspace-drawer .folder-drawer-spaces-wrap.folder-drawer-spaces-wrap.folder-drawer-spaces-wrap.folder-drawer-spaces-wrap {
   padding-top: 0;
-  padding-bottom: 40px;
+  padding-bottom: 0;
 }
 
 .is-mobile.is-floating-nav.is-phone .workspace-drawer .folder-drawer-spaces-wrap .folder-drawer-spaces-wrap-track .nav-files-container.nav-files-container {
   padding-top: var(--size-4-2);
-  padding-bottom: var(--size-4-8);
+  padding-bottom: 96px;
 }
 
 /* Three classes, to outweigh Obsidian's button rules: on a tablet,
@@ -616,3 +616,120 @@ body.is-mobile .nav-files-container.folder-drawer-empty::before {
 .folder-drawer-meter[data-level="mid"] .folder-drawer-meter-fill { background: var(--color-yellow); }
 .folder-drawer-meter[data-level="high"] .folder-drawer-meter-fill { background: var(--color-orange); }
 .folder-drawer-meter[data-level="full"] .folder-drawer-meter-fill { background: var(--color-red); }
+
+/* --- Phone ------------------------------------------------------------------
+
+   Obsidian 1.16 draws the phone's buttons, menus and bottom bar natively,
+   over the pane. Three things follow:
+
+   - The spaces are a segmented control at the top, not dots at the foot,
+     where the native bar covered them.
+   - There is no root dock (main.js): the root's notes head Today's list as
+     the inbox, drawn as one inset card so they read apart from Today's own
+     sections below.
+   - The lists line up with the vault name. main.js reads where the name is
+     and sets --folder-drawer-shift; a translate moves the rows without
+     changing anything the virtualiser measures.
+   ---------------------------------------------------------------------- */
+
+body.is-phone .folder-drawer-aligned .nav-files-container {
+  translate: var(--folder-drawer-shift, 0px) 0;
+}
+
+body.is-phone .folder-drawer-aligned .folder-drawer-meter {
+  padding-inline-start: var(--folder-drawer-text-left);
+}
+
+/* The inbox card: a fill behind the rows, not on them, so the band above
+   the first row (where its heading rides) stays clear. The rows' own hover
+   and active fills draw over it. */
+.folder-drawer-inbox-row {
+  position: relative;
+}
+
+.folder-drawer-inbox-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  background-color: var(--background-modifier-hover);
+  pointer-events: none;
+}
+
+.folder-drawer-inbox-row.folder-drawer-seam::before {
+  top: var(--folder-drawer-band);
+}
+
+.folder-drawer-inbox-row > .tree-item-self {
+  position: relative;
+}
+
+.folder-drawer-inbox-first::before {
+  border-top-left-radius: 12px;
+  border-top-right-radius: 12px;
+}
+
+.folder-drawer-inbox-last::before {
+  border-bottom-left-radius: 12px;
+  border-bottom-right-radius: 12px;
+}
+
+/* Air under the card, so Today's first heading reads as a new group. */
+.folder-drawer-inbox-last {
+  margin-bottom: 6px;
+}
+
+/* The segmented control: a track, a raised thumb under the space showing,
+   and one label per space. The thumb follows the swipe's midpoint. */
+.folder-drawer-spaces.mod-segmented {
+  position: relative;
+  flex: none;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 0;
+  margin: var(--size-4-2) var(--size-4-4) var(--size-4-1) var(--folder-drawer-text-left, var(--size-4-4));
+  padding: 2px;
+  border-radius: 9px;
+  background-color: var(--background-modifier-hover);
+}
+
+.folder-drawer-spaces-thumb {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 2px;
+  width: calc((100% - 4px) / 2);
+  border-radius: 7px;
+  background-color: var(--background-primary);
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.12), 0 3px 1px rgba(0, 0, 0, 0.04);
+  transition: transform 260ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.theme-dark .folder-drawer-spaces-thumb {
+  background-color: var(--background-modifier-border-hover);
+}
+
+.folder-drawer-spaces[data-active="1"] .folder-drawer-spaces-thumb {
+  transform: translateX(100%);
+}
+
+.folder-drawer-spaces.mod-segmented .folder-drawer-spaces-dot.folder-drawer-spaces-dot {
+  position: relative;
+  width: auto;
+  height: 30px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-muted);
+  transition: color 160ms ease;
+}
+
+.folder-drawer-spaces.mod-segmented .folder-drawer-spaces-dot.is-active {
+  color: var(--text-normal);
+}
+
+.folder-drawer-spaces.mod-segmented .folder-drawer-spaces-dot::after {
+  content: none;
+}
