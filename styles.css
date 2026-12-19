@@ -624,8 +624,7 @@ body.is-mobile .nav-files-container.folder-drawer-empty::before {
 
    - No space dots: the native bar covered them, and a swipe switches.
    - There is no root dock (main.js): the root's notes head Today's list as
-     the inbox, drawn as one inset card so they read apart from Today's own
-     sections below.
+     the inbox, a section like the others.
    - The lists line up with the vault name. main.js reads where the name is
      and sets --folder-drawer-shift; a translate moves the rows without
      changing anything the virtualiser measures.
@@ -633,45 +632,4 @@ body.is-mobile .nav-files-container.folder-drawer-empty::before {
 
 body.is-phone .folder-drawer-aligned .nav-files-container {
   translate: var(--folder-drawer-shift, 0px) 0;
-}
-
-/* The inbox card: a fill behind the rows, not on them, so the band above
-   the first row (where its heading rides) stays clear. The rows' own hover
-   and active fills draw over it. */
-.folder-drawer-inbox-row {
-  position: relative;
-}
-
-.folder-drawer-inbox-row::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  background-color: var(--background-modifier-hover);
-  pointer-events: none;
-}
-
-.folder-drawer-inbox-row.folder-drawer-seam::before {
-  top: var(--folder-drawer-band);
-}
-
-.folder-drawer-inbox-row > .tree-item-self {
-  position: relative;
-}
-
-.folder-drawer-inbox-first::before {
-  border-top-left-radius: 12px;
-  border-top-right-radius: 12px;
-}
-
-.folder-drawer-inbox-last::before {
-  border-bottom-left-radius: 12px;
-  border-bottom-right-radius: 12px;
-}
-
-/* Air under the card, so Today's first heading reads as a new group. */
-.folder-drawer-inbox-last {
-  margin-bottom: 6px;
 }

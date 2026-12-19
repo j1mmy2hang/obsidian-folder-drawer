@@ -100,11 +100,6 @@ const SPACES_WRAP_CLASS = "folder-drawer-spaces-wrap";
 const LATER_CLASS = "folder-drawer-later";
 /* The bar atop Later: how full it is, against this many notes. */
 const METER_CLASS = "folder-drawer-meter";
-/* On a phone the root's notes are rows of Today's list: each carries this,
-   and the first and last of them the edge classes, so they read as one card. */
-const INBOX_ROW_CLASS = "folder-drawer-inbox-row";
-const INBOX_FIRST_CLASS = "folder-drawer-inbox-first";
-const INBOX_LAST_CLASS = "folder-drawer-inbox-last";
 /* A pane whose lists are moved onto the vault name's left edge. */
 const ALIGNED_CLASS = "folder-drawer-aligned";
 const LATER_CAPACITY = 20;
@@ -203,7 +198,6 @@ module.exports = class FolderDrawerPlugin extends Plugin {
     /* Later view → its meter; pane view → its marked inbox rows, and the
        shift that lines its lists up with the vault name. */
     this.meters = new WeakMap();
-    this.inboxRows = new WeakMap();
     this.shifts = new WeakMap();
 
     document.body.classList.add(ACTIVE_CLASS);
@@ -290,7 +284,6 @@ module.exports = class FolderDrawerPlugin extends Plugin {
     for (const cls of [HEADING_CLASS, DOCK_CLASS, SPACES_CLASS, GHOSTS_CLASS, METER_CLASS]) this.queryAll("." + cls).forEach((el) => el.remove());
     this.queryAll("." + EMPTY_CLASS).forEach((el) => el.removeClass(EMPTY_CLASS));
     this.queryAll("." + SEAM_CLASS).forEach((el) => el.classList.remove(SEAM_CLASS, TOP_SEAM_CLASS, FOLDED_CLASS));
-    this.queryAll("." + INBOX_ROW_CLASS).forEach((el) => el.classList.remove(INBOX_ROW_CLASS, INBOX_FIRST_CLASS, INBOX_LAST_CLASS));
     this.queryAll("." + ALIGNED_CLASS).forEach((el) => el.classList.remove(ALIGNED_CLASS));
     for (const view of [...this.stages.keys()]) this.unmountSpaces(view);
     this.space = 0;
@@ -929,7 +922,7 @@ module.exports = class FolderDrawerPlugin extends Plugin {
           .map((file) => this.fileItems[file.path])
           .filter(Boolean);
       const borrowed = borrow(projects);
-      /* On a phone the root's own notes come first, as the inbox card. */
+      /* On a phone the root's own notes come first, as the inbox. */
       const rootItems = !space && plugin.inboxInList() ? plugin.rootNotes(this).map((file) => this.fileItems[file.path]).filter(Boolean) : [];
       /* Recurring todos are part of every day: they belong to Today too. */
       const repeats = borrow(recurring);
@@ -937,8 +930,10 @@ module.exports = class FolderDrawerPlugin extends Plugin {
          heading parked in one would have no band to sit in. */
       const first = (list) => list.find((item) => item.el && item.el.style.display !== "none");
       /* Key order is list order: the first key's seam is the top one. */
+      /* Root is a section here only on a phone; on a desktop the dock owns
+         its heading, and a missing entry would pull it out of the dock. */
       const firsts = {
-        root: first(rootItems),
+        ...(plugin.inboxInList() ? { root: first(rootItems) } : {}),
         todo: first(todoItems),
         inbox: first(inboxItems),
         mind: first(mind),
@@ -959,7 +954,6 @@ module.exports = class FolderDrawerPlugin extends Plugin {
       /* What the list holds, drawn or not, so a glide can tell a row that
          left from one only scrolled out of the drawn window. */
       plugin.listed.set(this, new Set(list.map((item) => item.el).filter(Boolean)));
-      if (!space) plugin.markInbox(this, plugin.isCollapsed("root") ? [] : rootItems);
       plugin.alignSoon(this);
       /* Today with nothing left says so. A pseudo-element on the list, since
          the virtualiser removes any element of the list it did not make. */
@@ -1199,22 +1193,6 @@ module.exports = class FolderDrawerPlugin extends Plugin {
         this.switchSpace(i);
       });
     });
-  }
-
-  /* The inbox rows on a phone: marked so they draw as one card, the first
-     and last with its rounded ends. Rows that left the inbox lose the marks. */
-  markInbox(view, items) {
-    const els = items.map((item) => item.el).filter((el) => el && el.style.display !== "none");
-    const now = new Set(els);
-    for (const el of this.inboxRows.get(view) || []) {
-      if (!now.has(el)) el.classList.remove(INBOX_ROW_CLASS, INBOX_FIRST_CLASS, INBOX_LAST_CLASS);
-    }
-    els.forEach((el, i) => {
-      el.classList.add(INBOX_ROW_CLASS);
-      el.classList.toggle(INBOX_FIRST_CLASS, i === 0);
-      el.classList.toggle(INBOX_LAST_CLASS, i === els.length - 1);
-    });
-    this.inboxRows.set(view, now);
   }
 
   /* On a phone the vault name heads the drawer, and the lists line up under
