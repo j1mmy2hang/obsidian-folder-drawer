@@ -28,6 +28,15 @@ body.is-mobile .folder-drawer-dock {
   --folder-drawer-band-center: 28px;
 }
 
+/* Note rows are taller than core's (4px above and below the title) on
+   desktop. Only the block padding is set, so the sides stay with
+   --nav-item-padding, and it is real padding, so the virtualiser measures
+   it. Headings keep --folder-drawer-row. A phone's rows are already
+   touch-sized. */
+body:not(.is-mobile) .workspace-leaf-content[data-type="file-explorer"] .tree-item-self.nav-file-title {
+  padding-block: 7px;
+}
+
 /* content-box, so the band is added to the row's height, not carved out
    of it. */
 .folder-drawer-seam {
@@ -275,8 +284,9 @@ body.is-mobile .nav-files-container.folder-drawer-empty::before {
 
 /* --- Spaces -----------------------------------------------------------------
 
-   Today and Later are two File Explorer lists side by side in one
-   horizontal scroller, Later to the right. Scroll snapping is the whole
+   Today, Later and Future are File Explorer lists side by side in one
+   horizontal scroller, left to right. main.js sets
+   --folder-drawer-spaces-count on it. Scroll snapping is the whole
    gesture: the browser follows the fingers, carries the momentum and lands
    on a list, the way any snapping carousel does. scroll-snap-stop keeps a
    hard flick from flying past a space; overscroll-behavior keeps a swipe at
@@ -298,52 +308,48 @@ body.is-mobile .nav-files-container.folder-drawer-empty::before {
   display: none;
 }
 
-/* The track is two panes wide and clips what is drawn on it, so a list
+/* The track is one pane wide per space and clips what is drawn on it, so a list
    drawn off its place never changes how far the scroller can go. */
 .folder-drawer-spaces-wrap-track {
   position: relative;
   flex: none;
-  width: 200%;
+  width: calc(100% * var(--folder-drawer-spaces-count, 2));
   min-width: 0;
   display: flex;
   overflow: clip;
 }
 
-/* The snap points: one still marker per space, half the track each. */
+/* The snap points: one still marker per space, placed by main.js. */
 .folder-drawer-spaces-wrap-stop {
   position: absolute;
   top: 0;
   bottom: 0;
-  width: 50%;
+  width: calc(100% / var(--folder-drawer-spaces-count, 2));
   pointer-events: none;
   scroll-snap-align: start;
   scroll-snap-stop: always;
 }
 
-.folder-drawer-spaces-wrap-stop:nth-child(2) {
-  left: 50%;
-}
-
 /* Each space is one pane wide and scrolls up and down on its own: Today's
-   list, and Later's whole explorer pane with its toolbar hidden. */
+   list, and the others' whole explorer panes with their toolbars hidden. */
 .folder-drawer-spaces-wrap-track > .nav-files-container,
-.folder-drawer-spaces-wrap-track > .folder-drawer-later {
-  flex: 0 0 50%;
+.folder-drawer-spaces-wrap-track > .folder-drawer-space-pane {
+  flex: 0 0 calc(100% / var(--folder-drawer-spaces-count, 2));
   min-width: 0;
 }
 
-.folder-drawer-later {
+.folder-drawer-space-pane {
   display: flex;
   flex-direction: column;
 }
 
-/* Room under the last note in both spaces: clear of the 32px bottom fade,
+/* Room under the last note in every space: clear of the 32px bottom fade,
    with a little air past it. */
 .folder-drawer-spaces-wrap-track .nav-files-container {
   padding-bottom: 40px;
 }
 
-.folder-drawer-later > .nav-header {
+.folder-drawer-space-pane > .nav-header {
   display: none;
 }
 
@@ -352,10 +358,11 @@ body.is-mobile .nav-files-container.folder-drawer-empty::before {
    The browser lands a swipe with a fixed curve that crawls through its last
    few pixels. Nothing in CSS sets that curve, so the motion is left alone
    and only how it is drawn changes: the scroller's position drives a
-   transform on both spaces (a scroll-driven animation, run by the
+   transform on every space (a scroll-driven animation, run by the
    compositor), drawing the last 22% of the way at down to 4% of its speed
    and the middle at 1.27x. At rest the transform is zero. Generated from a
    smooth curve (zone 0.22, end slope 0.04); delete this block to undo.
+   The curve covers one swipe, so it repeats once per gap between spaces.
    ---------------------------------------------------------------------- */
 
 .folder-drawer-spaces-wrap {
@@ -363,8 +370,9 @@ body.is-mobile .nav-files-container.folder-drawer-empty::before {
 }
 
 .folder-drawer-spaces-wrap-track > .nav-files-container,
-.folder-drawer-spaces-wrap-track > .folder-drawer-later {
+.folder-drawer-spaces-wrap-track > .folder-drawer-space-pane {
   animation: folder-drawer-landing linear both;
+  animation-iteration-count: calc(var(--folder-drawer-spaces-count, 2) - 1);
   animation-timeline: --folder-drawer-spaces;
 }
 

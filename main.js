@@ -31,10 +31,11 @@
  * do date.
  *
  * Spaces, as in Arc: the source folder is Today, the later folder is Later,
- * two lists side by side, and a sideways swipe moves from one to the other.
- * Each space fills the same headings from its own folder; Projects belong to
- * Today, the inbox dock to both. Dots at the bottom show which is showing.
- * The swipe itself is the browser's: the two lists sit in a horizontal
+ * the future folder is Future, lists side by side, and a sideways swipe moves
+ * from one to the next. Today and Later fill the same headings from their own
+ * folders; Future is one plain list, no headings. Projects belong to Today,
+ * the inbox dock to all. Dots at the bottom show which is showing.
+ * The swipe itself is the browser's: the lists sit in a horizontal
  * scroller with scroll snapping, so the trackpad's gesture, its momentum and
  * the landing all run natively, off the main thread.
  *
@@ -95,9 +96,10 @@ const FOLD_MS = 260;
 /* Today's list when nothing is left in it, and what it says then. */
 const EMPTY_CLASS = "folder-drawer-empty";
 const EMPTY_TEXT = "All clear for today.";
-/* The horizontal scroller that holds the spaces, and Later's list in it. */
+/* The horizontal scroller that holds the spaces, and the explorer pane of
+   each space after Today in it. */
 const SPACES_WRAP_CLASS = "folder-drawer-spaces-wrap";
-const LATER_CLASS = "folder-drawer-later";
+const SPACE_PANE_CLASS = "folder-drawer-space-pane";
 /* The bar atop Later: how full it is, against this many notes. */
 const METER_CLASS = "folder-drawer-meter";
 /* A pane whose lists are moved onto the vault name's left edge. */
@@ -136,6 +138,8 @@ const DEFAULT_SETTINGS = {
   moveTodos: false,
   doDateProperty: "do date",
   laterFolder: "later",
+  /* The third space: a plain list of this folder's notes. */
+  futureFolder: "future",
   mindHeading: "Mind",
   rootHeading: "Inbox",
   /* The folder whose notes fill the mind and inbox sections. Empty is the
@@ -143,8 +147,8 @@ const DEFAULT_SETTINGS = {
   sourceFolder: "",
   /* Sections folded under their heading. */
   collapsed: [],
-  /* Today (the source folder) and Later (the later folder) as two spaces,
-     switched by a horizontal swipe. */
+  /* Today (the source folder), Later (the later folder) and Future (the
+     future folder) as spaces, switched by a horizontal swipe. */
   spaces: true,
 };
 
@@ -190,10 +194,10 @@ module.exports = class FolderDrawerPlugin extends Plugin {
     this.dockGlides = new WeakMap();
     /* The space showing: 0 is Today. Every launch starts there. */
     this.space = 0;
-    /* explorer view → its spaces: the scroller and Later's own explorer. */
+    /* explorer view → its spaces: the scroller and the explorers after Today's. */
     this.stages = new Map();
-    /* The explorers that list Later; every other one lists Today. */
-    this.laterViews = new WeakSet();
+    /* explorer → the kind of space it lists; one not in here lists Today. */
+    this.viewKinds = new WeakMap();
     this.spaceDots = new WeakMap();
     /* Later view → its meter; pane view → its marked inbox rows, and the
        shift that lines its lists up with the vault name. */
@@ -614,16 +618,13 @@ module.exports = class FolderDrawerPlugin extends Plugin {
 
   /* --- which notes are projects ---------------------------------------- */
 
-  /* The space a view lists: Later's own explorer lists Later. */
-  spaceOf(view) {
-    return this.laterViews.has(view) ? 1 : 0;
+  /* The kind of space a view lists: "today", "later" or "future". */
+  kindOf(view) {
+    return this.viewKinds.get(view) || "today";
   }
 
-  /* Today's folder (the source folder, the root when unset) and, with
-     spaces on, Later's. */
   spaceFolders() {
-    const today = this.folderAt(this.settings.sourceFolder) || this.app.vault.getRoot();
-    return this.spaces().length > 1 ? [today, this.folderAt(this.settings.laterFolder)] : [today];
+    return this.spaces().map((space) => space.folder);
   }
 
   allSets() {
@@ -865,10 +866,10 @@ module.exports = class FolderDrawerPlugin extends Plugin {
       .filter((view) => view && view.containerEl && view.fileItems);
   }
 
-  /* Every explorer the plugin sorts: the panes, and Later's beside each. */
+  /* Every explorer the plugin sorts: the panes, and the other spaces' beside each. */
   explorerViews() {
     const panes = this.paneViews();
-    return panes.concat(panes.map((view) => this.stages.get(view)?.later).filter(Boolean));
+    return panes.concat(panes.flatMap((view) => this.stages.get(view)?.others.map((o) => o.view) || []));
   }
 
   patch() {
@@ -890,10 +891,12 @@ module.exports = class FolderDrawerPlugin extends Plugin {
       if (!plugin._loaded) return items;
       const { projects, recurring } = plugin;
       const away = (item) => item && (projects.has(item.file) || recurring.has(item.file));
-      const space = plugin.spaceOf(this);
-      const folders = plugin.spaceFolders();
-      const source = folders[space] || folders[0];
-      const { inbox, todo } = plugin.bySpace[space] || { inbox: new Set(), todo: new Set() };
+      const kind = plugin.kindOf(this);
+      const today = kind === "today";
+      const spaces = plugin.spaces();
+      const at = Math.max(0, spaces.findIndex((s) => s.kind === kind));
+      const source = spaces[at].folder;
+      const { inbox, todo } = plugin.bySpace[at] || { inbox: new Set(), todo: new Set() };
       if (!folder || !folder.isRoot()) {
         /* The source folder's notes are listed at the root instead. */
         if (folder === source) return items.filter((item) => !(item && item.file instanceof TFile));
@@ -903,13 +906,21 @@ module.exports = class FolderDrawerPlugin extends Plugin {
       plugin.glide(this);
       const sourceItems = source.isRoot() ? items : original.call(this, source);
       const loose = sourceItems.filter((item) => item && item.file instanceof TFile && !away(item));
+      const byItem = (cmp) => (a, b) => cmp(a.file, b.file);
+      /* Future is one plain list, newest first: no sections, no headings. */
+      if (kind === "future") {
+        loose.sort(byItem(COMPARE.byCreatedTime));
+        plugin.sections.set(this, {});
+        plugin.placeHeadings(this, {});
+        plugin.listed.set(this, new Set(loose.map((item) => item.el).filter(Boolean)));
+        return loose;
+      }
       const todoItems = loose.filter((item) => todo.has(item.file));
       const mind = loose.filter((item) => !inbox.has(item.file) && !todo.has(item.file));
       const inboxItems = loose.filter((item) => inbox.has(item.file));
       /* Later is what is coming: its todos by do date, soonest first, and
          its other notes newest first, whatever the explorer's own order. */
-      if (space) {
-        const byItem = (cmp) => (a, b) => cmp(a.file, b.file);
+      if (!today) {
         todoItems.sort(byItem((a, b) => plugin.doDate(a).localeCompare(plugin.doDate(b)) || COMPARE.alphabetical(a, b)));
         mind.sort(byItem(COMPARE.byCreatedTime));
         inboxItems.sort(byItem(COMPARE.byCreatedTime));
@@ -917,13 +928,13 @@ module.exports = class FolderDrawerPlugin extends Plugin {
       const compare = COMPARE[this.sortOrder] || COMPARE.alphabetical;
       /* Projects are what is in progress now: they belong to Today. */
       const borrow = (set) =>
-        (space ? [] : [...set])
+        (today ? [...set] : [])
           .sort(compare)
           .map((file) => this.fileItems[file.path])
           .filter(Boolean);
       const borrowed = borrow(projects);
       /* On a phone the root's own notes come first, as the inbox. */
-      const rootItems = !space && plugin.inboxInList() ? plugin.rootNotes(this).map((file) => this.fileItems[file.path]).filter(Boolean) : [];
+      const rootItems = today && plugin.inboxInList() ? plugin.rootNotes(this).map((file) => this.fileItems[file.path]).filter(Boolean) : [];
       /* Recurring todos are part of every day: they belong to Today too. */
       const repeats = borrow(recurring);
       /* Skip rows a file-hider has switched off: they take no space, so a
@@ -943,7 +954,7 @@ module.exports = class FolderDrawerPlugin extends Plugin {
       plugin.sections.set(this, { root: rootItems, todo: todoItems, recurring: repeats, mind, inbox: inboxItems, projects: borrowed });
       /* Every change at the root re-sorts the root, so the dock is redrawn
          here; it skips the work when nothing it shows has changed. */
-      if (!space) plugin.renderDock(this);
+      if (today) plugin.renderDock(this);
       else plugin.renderMeter(this);
       plugin.placeHeadings(this, firsts);
       /* A folded section keeps only the row its heading rides in, so the
@@ -957,7 +968,7 @@ module.exports = class FolderDrawerPlugin extends Plugin {
       plugin.alignSoon(this);
       /* Today with nothing left says so. A pseudo-element on the list, since
          the virtualiser removes any element of the list it did not make. */
-      if (!space) {
+      if (today) {
         const empty = !list.some((item) => item.el && item.el.style.display !== "none");
         this.navFileContainerEl?.toggleClass(EMPTY_CLASS, empty);
         this.navFileContainerEl?.setAttr("data-empty-text", EMPTY_TEXT);
@@ -991,23 +1002,27 @@ module.exports = class FolderDrawerPlugin extends Plugin {
 
   /* --- spaces --------------------------------------------------------------- */
 
-  /* Today, then Later, left to right. None when spaces are off or the later
-     folder does not exist. */
+  /* Today, Later, Future, left to right: the one list of spaces. Today is
+     the source folder, or the root when unset. The others are there only
+     with spaces on, when their folder exists and no earlier space has it. */
   spaces() {
-    if (!this.settings.spaces || !this.folderAt(this.settings.laterFolder)) return [];
-    const name = (folder, fallback) => (folder ? folder.name.charAt(0).toUpperCase() + folder.name.slice(1) : fallback);
-    return [
-      { name: name(this.folderAt(this.settings.sourceFolder), "Today"), later: false },
-      { name: name(this.folderAt(this.settings.laterFolder), "Later"), later: true },
-    ];
+    const name = (folder) => folder.name.charAt(0).toUpperCase() + folder.name.slice(1);
+    const source = this.folderAt(this.settings.sourceFolder);
+    const spaces = [{ kind: "today", name: source ? name(source) : "Today", folder: source || this.app.vault.getRoot() }];
+    if (!this.settings.spaces) return spaces;
+    for (const kind of ["later", "future"]) {
+      const folder = this.folderAt(this.settings[kind + "Folder"]);
+      if (folder && !spaces.some((s) => s.folder === folder)) spaces.push({ kind, name: name(folder), folder });
+    }
+    return spaces;
   }
 
-  /* Each space is a real File Explorer. The pane's own lists Today; a
-     second one, built on the same leaf, lists Later. The sorter tells them
-     apart (spaceOf), so each is a whole live explorer: rows open, drag,
+  /* Each space is a real File Explorer. The pane's own lists Today;
+     one more per other space, built on the same leaf, lists that space. The
+     sorter tells them apart (kindOf), so each is a whole live explorer: rows open, drag,
      rename and right-click, and it updates itself on every vault change.
 
-     The two lists sit side by side in a horizontal scroller that snaps to
+     The lists sit side by side in a horizontal scroller that snaps to
      each. That scroller is the whole gesture: the browser follows the
      fingers, carries the momentum and lands on a space, natively and off
      the main thread, as it would any snapping carousel. Nothing here runs
@@ -1019,50 +1034,61 @@ module.exports = class FolderDrawerPlugin extends Plugin {
   }
 
   async mountSpaces(view) {
-    const want = this.spaces().length > 1;
+    const spaces = this.spaces();
+    const want = spaces.length > 1;
+    const key = spaces.map((s) => s.kind).join(" ");
     const mounted = this.stages.get(view);
-    if (mounted && (!want || !mounted.wrap.isConnected)) this.unmountSpaces(view);
+    if (mounted && (mounted.key !== key || !mounted.wrap.isConnected)) this.unmountSpaces(view);
     if (!want || this.stages.has(view)) return;
     const list = view.navFileContainerEl;
     if (!list || !list.parentElement) return;
     /* Anything a previous load left in the pane goes first: the list comes
-       back out of an old scroller, and old dots and Later panes leave. */
+       back out of an old scroller, and old dots and space panes leave. */
     const stale = view.containerEl.querySelector(":scope > ." + SPACES_WRAP_CLASS);
     if (stale) stale.replaceWith(list);
     view.containerEl.querySelectorAll(":scope > ." + SPACES_CLASS).forEach((el) => el.remove());
 
-    /* The scroller holds a track two panes wide. The snap points are two
-       still markers on the track, not the lists themselves, so anything
+    /* The scroller holds a track one pane wide per space. The snap points
+       are still markers on the track, one per space, not the lists themselves, so anything
        drawn onto the lists cannot move where a swipe lands. */
     const wrap = createDiv({ cls: SPACES_WRAP_CLASS });
     const track = wrap.createDiv({ cls: SPACES_WRAP_CLASS + "-track" });
-    track.createDiv({ cls: SPACES_WRAP_CLASS + "-stop" });
-    track.createDiv({ cls: SPACES_WRAP_CLASS + "-stop" });
+    wrap.style.setProperty("--folder-drawer-spaces-count", String(spaces.length));
+    spaces.forEach((_, i) => {
+      track.createDiv({ cls: SPACES_WRAP_CLASS + "-stop" }).style.left = `${(i * 100) / spaces.length}%`;
+    });
     list.before(wrap);
     track.appendChild(list);
-    const later = new view.constructor(view.leaf);
-    this.laterViews.add(later);
-    /* A child of the plugin, so it unloads with the plugin whatever else
-       happens on the way out. */
-    this.addChild(later);
-    later.sortOrder = view.sortOrder;
-    this.stages.set(view, { wrap, later });
+    const others = spaces.slice(1).map(({ kind }) => {
+      const other = new view.constructor(view.leaf);
+      this.viewKinds.set(other, kind);
+      /* A child of the plugin, so it unloads with the plugin whatever else
+         happens on the way out. */
+      this.addChild(other);
+      other.sortOrder = view.sortOrder;
+      return { view: other, resizer: null };
+    });
+    const stage = { key, wrap, others };
+    this.stages.set(view, stage);
     /* open() mounts the explorer's own pane beside Today's list and loads
        it. The pane stays whole, toolbar hidden: the explorer answers clicks,
        drags and right-clicks on its rows from the pane, not from the list. */
-    later.containerEl.addClass(LATER_CLASS);
-    await later.open(track);
-    const stage = this.stages.get(view);
-    if (stage?.later !== later) return;
-    later.requestSort();
-    /* Later is no workspace pane, so nothing tells it when it gets a size.
-       Built at no size, as on a phone, where the pane sits in a drawer that
-       starts closed, its first sort lists nothing. So it re-sorts whenever
-       its size changes, which also redraws the rows that now fit. */
-    stage.resizer = new (later.navFileContainerEl.win || window).ResizeObserver(() => {
-      if (later.navFileContainerEl.clientHeight) later.requestSort();
-    });
-    stage.resizer.observe(later.navFileContainerEl);
+    for (const entry of others) {
+      const other = entry.view;
+      other.containerEl.addClass(SPACE_PANE_CLASS);
+      await other.open(track);
+      if (this.stages.get(view) !== stage) return other.containerEl.remove();
+      other.requestSort();
+      /* It is no workspace pane, so nothing tells it when it gets a size.
+         Built at no size, as on a phone, where the pane sits in a drawer that
+         starts closed, its first sort lists nothing. So it re-sorts whenever
+         its size changes, which also redraws the rows that now fit. */
+      entry.resizer = new (other.navFileContainerEl.win || window).ResizeObserver(() => {
+        if (other.navFileContainerEl.clientHeight) other.requestSort();
+      });
+      entry.resizer.observe(other.navFileContainerEl);
+    }
+    this.space = Math.min(this.space, spaces.length - 1);
     wrap.scrollLeft = this.space * wrap.clientWidth;
 
     /* Where the scroller is, read only to light the dots. */
@@ -1111,13 +1137,15 @@ module.exports = class FolderDrawerPlugin extends Plugin {
     const stage = this.stages.get(view);
     if (!stage) return;
     this.stages.delete(view);
-    const { wrap, later, resizer } = stage;
-    resizer?.disconnect();
-    this.meters.get(later)?.remove();
-    this.meters.delete(later);
-    this.laterViews.delete(later);
-    this.removeChild(later);
-    later.containerEl.remove();
+    const { wrap, others } = stage;
+    for (const { view: other, resizer } of others) {
+      resizer?.disconnect();
+      this.meters.get(other)?.remove();
+      this.meters.delete(other);
+      this.viewKinds.delete(other);
+      this.removeChild(other);
+      other.containerEl.remove();
+    }
     if (wrap.contains(view.navFileContainerEl)) wrap.replaceWith(view.navFileContainerEl);
     else wrap.remove();
     this.spaceDots.get(view)?.remove();
@@ -1210,7 +1238,7 @@ module.exports = class FolderDrawerPlugin extends Plugin {
   }
 
   align(view) {
-    if (this.laterViews.has(view)) return this.alignMeter(view);
+    if (this.kindOf(view) !== "today") return this.alignMeter(view);
     const doc = view.containerEl.doc || document;
     const name = doc.querySelector(".workspace-drawer-header-name-text") || doc.querySelector(".workspace-drawer-header-name");
     const list = view.navFileContainerEl;
@@ -1594,7 +1622,7 @@ class FolderDrawerSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName("Spaces")
-      .setDesc("Swipe sideways over the pane, with two fingers or one, to switch between the source folder (Today) and the later folder (Later).")
+      .setDesc("Swipe sideways over the pane, with two fingers or one, to switch between the source folder (Today), the later folder (Later) and the future folder (Future).")
       .addToggle((toggle) =>
         toggle.setValue(this.plugin.settings.spaces).onChange(async (value) => {
           this.plugin.settings.spaces = value;
@@ -1606,6 +1634,7 @@ class FolderDrawerSettingTab extends PluginSettingTab {
     for (const [key, name, desc] of [
       ["doDateProperty", "Do date property", "The frontmatter date that decides where a todo goes."],
       ["laterFolder", "Later folder", "Where todos with a future do date go."],
+      ["futureFolder", "Future folder", "The third space: this folder's notes in one plain list, newest first."],
     ]) {
       new Setting(containerEl)
         .setName(name)
