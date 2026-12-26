@@ -89,7 +89,9 @@ const FOLDED_CLASS = "folder-drawer-folded";
 const FOLDING_CLASS = "folder-drawer-folding";
 /* The root section's own panel, below the scrolling list. */
 const DOCK_CLASS = "folder-drawer-dock";
-/* Copies of rows that just left, fading where they were. */
+/* The dock while its rows glide after a note came or went. */
+const GLIDING_CLASS = "folder-drawer-gliding";
+/* Copies of rows that just left, wiped away where they were. */
 const GHOSTS_CLASS = "folder-drawer-ghosts";
 /* The dots at the bottom of the pane, one per space. */
 const SPACES_CLASS = "folder-drawer-spaces";
@@ -538,13 +540,17 @@ module.exports = class FolderDrawerPlugin extends Plugin {
       for (const a of this.glides?.get(view) || []) a.cancel();
       const after = this.rowRects(host);
       const listed = this.listed.get(view) || new Set();
-      const gone = [...before].filter(([el]) => !after.has(el) && !listed.has(el)).map(([, row]) => row);
+      /* A heading still in a row is only undrawn; one in no row is gone. */
+      const left = (el) => (el.classList.contains(HEADING_CLASS) ? !el.parentElement : !listed.has(el));
+      const gone = [...before].filter(([el]) => !after.has(el) && left(el)).map(([, row]) => row);
       const animations = this.shift(before, after, gone, host);
       this.glides = this.glides || new WeakMap();
       this.glides.set(view, animations);
       if (!animations.length) return;
       /* The virtualiser measures rows; let it measure them at rest. */
-      Promise.allSettled(animations.map((a) => a.finished)).then(() => view.tree?.infinityScroll?.invalidateAll?.());
+      Promise.allSettled(animations.map((a) => a.finished)).then(() => {
+        if (this.glides.get(view) === animations) view.tree?.infinityScroll?.invalidateAll?.();
+      });
     });
   }
 
@@ -552,22 +558,33 @@ module.exports = class FolderDrawerPlugin extends Plugin {
     return !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   }
 
-  /* Each drawn note row in the list, by element (a note keeps its row when
-     it is renamed or moved), with where it is. */
+  /* Each drawn note row and heading in the list, by element (a note keeps
+     its row when it is renamed or moved), with where it is. A heading rides
+     in a row but belongs to its section: when the first note goes, the
+     heading changes rows and stays put. So the two are measured apart, and
+     a row that carries a heading is measured and moved by its title. */
   rowRects(host) {
     const rows = new Map();
-    host.querySelectorAll(".tree-item.nav-file").forEach((el) => {
-      if (el.offsetParent && !el.closest("." + GHOSTS_CLASS)) rows.set(el, { el, rect: el.getBoundingClientRect() });
+    const add = (key, el, copy) => {
+      if (el?.offsetParent) rows.set(key, { el, copy, rect: el.getBoundingClientRect() });
+    };
+    host.querySelectorAll(".tree-item.nav-file").forEach((row) => {
+      if (row.closest("." + GHOSTS_CLASS)) return;
+      const heading = row.querySelector(":scope > ." + HEADING_CLASS);
+      if (!heading) return add(row, row, row);
+      add(heading, heading, heading);
+      add(row, row.querySelector(":scope > .tree-item-self"), row);
     });
     return rows;
   }
 
   /* The one motion for rows that come, go or move, timed like a fold. A row
      that moved slides from where it was. A new one fades in behind the rows
-     making room for it, as an opening section does. One that left is copied
-     where it was and the copy fades as the rows below slide up over its
-     place, as a closing section does. before and after map a key to
-     { el, rect }; host is a positioned element the copies are laid in. */
+     making room for it, as an opening section does. One that left is wiped
+     away (see ghosts). before and after map a key to { el, copy, rect }: the
+     element that moves, and the one to copy if it leaves. host is a
+     positioned element the copies are laid in. Returns the slides and fades
+     of live rows only: a ghost always runs to its end. */
   shift(before, after, gone, host) {
     const animations = [];
     for (const [key, { el, rect }] of after) {
@@ -585,33 +602,68 @@ module.exports = class FolderDrawerPlugin extends Plugin {
         );
       }
     }
-    if (gone.length) {
-      const box = host.getBoundingClientRect();
-      const layer = createDiv({ cls: GHOSTS_CLASS });
-      host.prepend(layer);
-      const fades = gone.map(({ el, rect }) => {
-        const copy = el.cloneNode(true);
-        copy.removeAttribute("id");
-        Object.assign(copy.style, {
-          position: "absolute",
-          top: `${rect.top - box.top + host.scrollTop}px`,
-          left: `${rect.left - box.left + host.scrollLeft}px`,
-          width: `${rect.width}px`,
-          height: `${rect.height}px`,
-          margin: "0",
-          transform: "none",
-        });
-        layer.appendChild(copy);
-        return copy.animate([{ opacity: 1 }, { opacity: 0, offset: 0.6 }, { opacity: 0 }], {
-          duration: FOLD_MS,
-          easing: "linear",
-          fill: "forwards",
-        });
-      });
-      Promise.allSettled(fades.map((a) => a.finished)).then(() => layer.remove());
-      animations.push(...fades);
-    }
+    if (gone.length) this.ghosts(before, after, gone, host);
     return animations;
+  }
+
+  /* Copies of the rows that left, wiped away by the rows closing over them.
+     Neighbouring rows go as one block. The block's frame slides with the row
+     that closes in and clips, while its content slides back by as much and
+     so stands still: the two titles never overlap, and it is all transforms,
+     so it stays on the compositor. */
+  ghosts(before, after, gone, host) {
+    const box = host.getBoundingClientRect();
+    const layer = createDiv({ cls: GHOSTS_CLASS });
+    host.prepend(layer);
+    const blocks = [];
+    for (const row of [...gone].sort((a, b) => a.rect.top - b.rect.top)) {
+      const block = blocks[blocks.length - 1];
+      /* A heading and its row are 5px apart. */
+      if (block && row.rect.top - block.bottom < 8) {
+        block.rows.push(row);
+        block.bottom = Math.max(block.bottom, row.rect.bottom);
+      } else {
+        blocks.push({ rows: [row], top: row.rect.top, bottom: row.rect.bottom });
+      }
+    }
+    /* Where the rows that stayed were, and how far each one moves. */
+    const stayed = [...before]
+      .filter(([key]) => after.has(key))
+      .map(([key, { rect }]) => ({ top: rect.top, by: after.get(key).rect.top - rect.top }))
+      .sort((a, b) => a.top - b.top);
+    const place = (el, top, left, width, height) =>
+      Object.assign(el.style, { position: "absolute", top: `${top}px`, left: `${left}px`, width: `${width}px`, height: `${height}px`, margin: "0" });
+    const ends = [];
+    for (const { rows, top, bottom } of blocks) {
+      const left = Math.min(...rows.map((row) => row.rect.left));
+      const right = Math.max(...rows.map((row) => row.rect.right));
+      const frame = layer.createDiv();
+      const content = frame.createDiv();
+      frame.style.overflow = "clip";
+      place(frame, top - box.top + host.scrollTop, left - box.left + host.scrollLeft, right - left, bottom - top);
+      place(content, 0, 0, right - left, bottom - top);
+      for (const { copy, rect } of rows) {
+        const ghost = copy.cloneNode(true);
+        ghost.removeAttribute("id");
+        /* A heading that moved on, or left by itself, is not the row's. */
+        ghost.classList.remove(SEAM_CLASS, TOP_SEAM_CLASS, FOLDED_CLASS);
+        ghost.querySelectorAll("." + HEADING_CLASS).forEach((el) => el.remove());
+        place(ghost, rect.top - top, rect.left - left, rect.width, rect.height);
+        content.appendChild(ghost);
+      }
+      /* In the list the rows below close up; in the dock, which stands on
+         the pane's bottom edge, the rows above come down. */
+      const below = stayed.find((row) => row.top >= bottom - 1);
+      const above = stayed.filter((row) => row.top < top).pop();
+      const by = below?.by < -0.5 ? below.by : above?.by > 0.5 ? above.by : top - bottom;
+      const timing = { duration: FOLD_MS, easing: FOLD_EASING, fill: "forwards" };
+      ends.push(
+        frame.animate([{ transform: "none" }, { transform: `translateY(${by}px)` }], timing),
+        content.animate([{ transform: "none" }, { transform: `translateY(${-by}px)` }], timing),
+        content.animate([{ opacity: 1 }, { opacity: 0, offset: 0.6 }, { opacity: 0 }], { ...timing, easing: "linear" })
+      );
+    }
+    Promise.allSettled(ends.map((a) => a.finished)).then(() => layer.remove());
   }
 
   clearFold() {
@@ -1361,17 +1413,26 @@ module.exports = class FolderDrawerPlugin extends Plugin {
     if (!before) return;
     const after = this.dockRects(dock);
     const gone = [...before].filter(([path]) => !after.has(path)).map(([, row]) => row);
-    this.dockGlides.set(view, this.shift(before, after, gone, dock));
+    /* A dock that shrinks starts its glide above its new top edge, where its
+       own overflow would cut the heading off. One that scrolls keeps its
+       clip, or it would lose its place. */
+    const open = dock.scrollHeight <= dock.clientHeight + 1;
+    const glides = this.shift(before, after, gone, dock);
+    this.dockGlides.set(view, glides);
+    dock.toggleClass(GLIDING_CLASS, open);
+    Promise.allSettled(glides.map((a) => a.finished)).then(() => {
+      if (this.dockGlides.get(view) === glides) dock.removeClass(GLIDING_CLASS);
+    });
   }
 
   /* The dock's heading and rows, by path, with where they are. */
   dockRects(dock) {
     const rows = new Map();
     const heading = dock.querySelector(":scope > ." + HEADING_CLASS);
-    if (heading) rows.set("", { el: heading, rect: heading.getBoundingClientRect() });
+    if (heading) rows.set("", { el: heading, copy: heading, rect: heading.getBoundingClientRect() });
     dock.querySelectorAll("." + DOCK_CLASS + "-list > .tree-item").forEach((el) => {
       const path = el.querySelector(".nav-file-title")?.dataset.path;
-      if (path) rows.set(path, { el, rect: el.getBoundingClientRect() });
+      if (path) rows.set(path, { el, copy: el, rect: el.getBoundingClientRect() });
     });
     return rows;
   }
