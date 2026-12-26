@@ -1,9 +1,9 @@
 {
   "id": "folder-drawer",
   "name": "Folder Drawer",
-  "version": "2.10.0",
+  "version": "2.11.0",
   "minAppVersion": "1.7.2",
-  "description": "The File Explorer splits into Todo, Recurring, Inbox, Mind and Projects sections, with the vault root docked below, and swipes between Today, Later and Future spaces. Folders leave the explorer.",
+  "description": "The File Explorer splits into Todo, Recurring, Inbox, Mind and Projects sections, with the vault root docked below, and swipes between Today, Later, Future and Note spaces. Folders leave the explorer.",
   "author": "Jimmy Zhang",
   "isDesktopOnly": false,
   "authorUrl": "https://jimmyzhang.org"

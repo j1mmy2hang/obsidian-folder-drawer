@@ -72,20 +72,21 @@ Settings → Folder Drawer:
   without a future do date gets this Sunday (next Sunday, on a Sunday).
   One you move from either folder back to the vault root loses its do date.
 
-- **Spaces** (on by default): the source folder, the **Later folder** and the
-  **Future folder** become spaces side by side, as in Arc: Today, Later, Future.
+- **Spaces** (on by default): the source folder, the **Later folder**, the
+  **Future folder** and the **Note folder** become spaces side by side, as in
+  Arc: Today, Later, Future, Note.
   A folder that does not exist gets no space.
   Swipe sideways over the pane to move between them; the dots at the bottom
   show which is showing and switch on click. Today and Later fill the
-  same headings from their own folders; Future is one plain list, newest
-  first. Projects belong to Today; the root dock stays put in all. **Next space** and **Previous space** are commands, for
+  same headings from their own folders; Future and Note are each one plain
+  list, newest first. Projects belong to Today; the root dock stays put in all. **Next space** and **Previous space** are commands, for
   hotkeys. Every launch opens on Today.
 
   Later opens with a meter of how full it is: its notes against 20, as
   "NN% full" over a thin bar that turns from green to yellow (50%), orange
   (75%) and red (full).
 
-  Each space is a whole File Explorer (Later's and Future's are built on
+  Each space is a whole File Explorer (all but Today's are built on
   the same pane), and they sit in a horizontal scroller with CSS scroll
   snapping. The swipe is the browser's own scrolling: it follows the
   fingers, carries the momentum and lands natively, off the main thread. The

@@ -32,9 +32,11 @@ body.is-mobile .folder-drawer-dock {
    desktop. Only the block padding is set, so the sides stay with
    --nav-item-padding, and it is real padding, so the virtualiser measures
    it. Headings keep --folder-drawer-row. A phone's rows are already
-   touch-sized. */
+   touch-sized. The highlight's corners are rounder than core's 8px, to suit
+   the taller row, as in a macOS sidebar. */
 body:not(.is-mobile) .workspace-leaf-content[data-type="file-explorer"] .tree-item-self.nav-file-title {
   padding-block: 7px;
+  border-radius: 13px;
 }
 
 /* content-box, so the band is added to the row's height, not carved out
@@ -284,7 +286,7 @@ body.is-mobile .nav-files-container.folder-drawer-empty::before {
 
 /* --- Spaces -----------------------------------------------------------------
 
-   Today, Later and Future are File Explorer lists side by side in one
+   Today, Later, Future and Note are File Explorer lists side by side in one
    horizontal scroller, left to right. main.js sets
    --folder-drawer-spaces-count on it. Scroll snapping is the whole
    gesture: the browser follows the fingers, carries the momentum and lands
